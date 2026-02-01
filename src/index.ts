@@ -1,7 +1,7 @@
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { CloudFrontRequest, CloudFrontRequestEvent, CloudFrontResultResponse } from 'aws-lambda';
 import axios from 'axios';
-import pino from 'pino';
+import { pino } from 'pino';
 import { parse, stringify } from 'querystring';
 import { CookieAttributes, CookieSettingsOverrides, CookieType, Cookies, SAME_SITE_VALUES, SameSite, getCookieDomain } from './util/cookie';
 import { CSRFTokens, NONCE_COOKIE_NAME_SUFFIX, NONCE_HMAC_COOKIE_NAME_SUFFIX, PKCE_COOKIE_NAME_SUFFIX, generateCSRFTokens, signNonce, urlSafe } from './util/csrf';
@@ -285,10 +285,10 @@ export class Authenticator {
    * Create a Lambda@Edge redirection response to set the tokens on the user's browser cookies.
    * @param  {Object} tokens   Cognito User Pool tokens.
    * @param  {String} domain   Website domain.
-   * @param  {String} location Path to redirection.
+   * @param  {String} path     Relative path to the requested object.
    * @return Lambda@Edge response.
    */
-  async _getRedirectResponse(tokens: Tokens, domain: string, location: string): Promise<CloudFrontResultResponse> {
+  async _getRedirectResponse(tokens: Tokens, domain: string, path: string): Promise<CloudFrontResultResponse> {
     const decoded = await this._jwtVerifier.verify(tokens.idToken as string);
     const username = decoded['cognito:username'] as string;
     const usernameBase = `${this._cookieBase}.${username}`;
@@ -326,7 +326,7 @@ export class Authenticator {
       headers: {
         'location': [{
           key: 'Location',
-          value: location,
+          value: 'https://' + domain + (path.startsWith('/') ? '' : '/') + path,
         }],
         'cache-control': [{
           key: 'Cache-Control',
@@ -551,10 +551,21 @@ export class Authenticator {
       state = csrfTokens.state;
     }
 
-    // Build the Cognito User Pool URL with optional language parameter
-    const baseParams = `redirect_uri=${redirectURI}&response_type=code&client_id=${this._userPoolAppId}&state=${state}`;
-    const languageParam = this._language ? `&lang=${this._language}` : '';
-    const userPoolUrl = `https://${this._userPoolDomain}/authorize?${baseParams}${languageParam}`;
+    const params = new URLSearchParams({
+      redirect_uri: redirectURI,
+      response_type: 'code',
+      client_id: this._userPoolAppId,
+    });
+
+    if (state) {
+      params.append('state', state);
+    }
+
+    if (this._language) {
+      params.append('lang', this._language);
+    }
+
+    const userPoolUrl = `https://${this._userPoolDomain}/authorize?${params}`;
 
     this._logger.debug(`Redirecting user to Cognito User Pool URL ${userPoolUrl}`);
   
